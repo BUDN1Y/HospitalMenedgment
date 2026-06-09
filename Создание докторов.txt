@@ -1,0 +1,9 @@
+DECLARE @i INT = 1;
+
+WHILE @i <= 10
+BEGIN
+    INSERT INTO DoctorSchedule (DoctorId, WorkDate, StartTime, EndTime)
+    VALUES (@i, '2026-06-08', '8', '20');
+    
+    SET @i = @i + 1;
+END
