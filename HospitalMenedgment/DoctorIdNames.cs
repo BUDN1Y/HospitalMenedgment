@@ -6,7 +6,7 @@ using System.Threading.Tasks;
 
 namespace HospitalMenedgment
 {
-    internal class allDoctorIdName
+    public class DoctorIdNames
     {
         public int id {  get; set; }
         public string? name { get; set; }

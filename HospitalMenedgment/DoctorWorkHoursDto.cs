@@ -14,7 +14,5 @@ namespace HospitalMenedgment
         public DateOnly WorkDate { get; set; }
         public int StartTime { get; set; }
         public int EndTime { get; set; }
-        public int HoursWorked { get; set; }
-        public int TotalHoursPerMonth { get; set; }
     }
 }
