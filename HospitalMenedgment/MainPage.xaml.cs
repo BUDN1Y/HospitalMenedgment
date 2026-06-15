@@ -1,4 +1,7 @@
-﻿using Microsoft.EntityFrameworkCore.Query;
+﻿using HospitalMenedgment.Models;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Query;
+using Microsoft.Extensions.Configuration;
 using System;
 using System.Collections.Generic;
 using System.ComponentModel;
@@ -35,6 +38,8 @@ namespace HospitalMenedgment
 
         private bool _createCalendar = false;
 
+        private readonly DemoHospitalContext _context;
+
         private DateOnly _selectedDate = DateOnly.FromDateTime(DateTime.Now);
         private DateOnly _currentDate = DateOnly.FromDateTime(DateTime.Now);
         private DateOnly _buferDate = DateOnly.FromDateTime(DateTime.Now);
@@ -58,7 +63,9 @@ namespace HospitalMenedgment
         public MainPage()
         {
             InitializeComponent();
-            
+
+            _context = App.CreateDbContext();
+
             DataContext = this;
             month = DateTime.Now.ToString("MMMM");
 
@@ -126,17 +133,17 @@ namespace HospitalMenedgment
             stackPanelRow0.HorizontalAlignment = HorizontalAlignment.Center;
             stackPanelRow0.VerticalAlignment = VerticalAlignment.Center;
 
-            TextBlock month = new TextBlock();          
-            month.Margin = new Thickness(0, 0, 25, 0);
+            TextBlock monthTB = new TextBlock();          
+            monthTB.Margin = new Thickness(0, 0, 25, 0);
             Binding monthBinding = new Binding("month");               //<- Создание TextBlock Название месеца(string)
-            month.SetBinding(TextBlock.TextProperty, monthBinding);
-            stackPanelRow0.Children.Add(month);
+            monthTB.SetBinding(TextBlock.TextProperty, monthBinding);
+            stackPanelRow0.Children.Add(monthTB);
 
-            TextBlock time = new TextBlock();
-            time.Margin = new Thickness(25, 0, 0, 0);
+            TextBlock timeTB = new TextBlock();
+            timeTB.Margin = new Thickness(25, 0, 0, 0);
             Binding timeBinding = new Binding("time");                   //<- Создание TextBlock число месяц год
-            time.SetBinding(TextBlock.TextProperty, timeBinding);                  
-            stackPanelRow0.Children.Add(time);
+            timeTB.SetBinding(TextBlock.TextProperty, timeBinding);                  
+            stackPanelRow0.Children.Add(timeTB);
 
             gridCalendar.Children.Add(stackPanelRow0);
 
@@ -249,12 +256,24 @@ namespace HospitalMenedgment
             _createCalendar = true;
         }  
         
-        private void NumberCalendar_Click(object sender, RoutedEventArgs e) //<- получения цифры у календаря при нажатий
+        private async void NumberCalendar_Click(object sender, RoutedEventArgs e) //<- получения цифры у календаря при нажатий
         {
             Button button = (Button)sender;
             string number = button.Content.ToString();
             DateOnly date = new DateOnly(_selectedDate.Year, _selectedDate.Month, int.Parse(number));
-            App.mainFrame.Navigate(new SelectedDayEdit(date.ToString()));
+            List<DoctorIdNames> doctorIdNames = await RequestDoctorIdNames();
+
+            App.mainFrame.Navigate(new SelectedDayEdit(date.ToString(), doctorIdNames));
+        }
+        private async Task <List<DoctorIdNames>> RequestDoctorIdNames()
+        {
+            List<DoctorIdNames> doctorIdNames = await _context.Doctors.Select(x => new DoctorIdNames
+            {
+                id = x.Id,
+                name = x.Name
+            }).ToListAsync();
+
+            return doctorIdNames;
         }
 
         private void LeftCursor_Click(object sender, MouseButtonEventArgs e) //<- стрелка влево
@@ -276,7 +295,6 @@ namespace HospitalMenedgment
             month = _selectedDate.ToString("MMMM");
             CreateCalendar();
         }
-
         private void backCurrenDate_Click(object sender, RoutedEventArgs e) //<- Вернуть назад текущей месяц
         {
             _selectedDate = _currentDate;

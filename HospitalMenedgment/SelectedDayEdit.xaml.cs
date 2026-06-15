@@ -7,6 +7,7 @@ using System;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
 using System.ComponentModel;
+using System.Diagnostics.Eventing.Reader;
 using System.Linq;
 using System.Text;
 using System.Threading.Tasks;
@@ -33,8 +34,6 @@ namespace HospitalMenedgment
 
         private ObservableCollection<string> _doctors { get; set; }
         public ObservableCollection<string> doctors { get => _doctors; set { _doctors = value; OnPropertyChanged(nameof(doctors)); } }
-
-
         protected virtual void OnPropertyChanged(string propertyName)
         {
             PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(propertyName));
@@ -44,79 +43,38 @@ namespace HospitalMenedgment
 
         private string[] _timeWorck = { "", "8:00", "9:00", "10:00", "11:00", "12:00", "13:00", "14:00", "15:00", "16:00", "17:00", "18:00", "19:00", "20:00" };
         private string _selectedDoctor = "";
-        private string[] _listDoctors = new string[11] { "", "", "", "", "", "", "", "", "", "", ""};
+        private string[] _listDoctors = new string[11] { "", "", "", "", "", "", "", "", "", "", "" };
         private string[] _listDoctorsBufer = new string[11] { "", "", "", "", "", "", "", "", "", "", "" };
         private Button[,] _button = new Button[9, 13];
-        private string[] dateRequestSQL = new string[3];
-        private List<ResultDATW> _doctorsWorckBufer = new List<ResultDATW>();
-        private List<ResultDATW> _doctorsWorck = new List<ResultDATW>();
-        private List<allDoctorIdName> _idAndNameDoctor = new List<allDoctorIdName>();
+        private List<ResultDATW> _doctorsWorkBufer = new List<ResultDATW>();
+        private List<ResultDATW> _doctorsWork = new List<ResultDATW>();
+        private List<DoctorIdNames> _idAndNameDoctor = new List<DoctorIdNames>();
 
-        public SelectedDayEdit(string date)
+        public SelectedDayEdit(string date, List<DoctorIdNames> doctorIdNames)
         {
             InitializeComponent();
             DataContext = this;
             this.date = date;
-            this.KeyDown += SelectedDayEdit_KeyDown;
-            dateRequestSQL = date.Split(".");
-            string firstEl = dateRequestSQL[0];
-            string secondEl = dateRequestSQL[1];
+            _idAndNameDoctor = doctorIdNames;
 
-            if(firstEl[0] == '0')
-            {
-                firstEl = firstEl.Substring(1);
-                dateRequestSQL[0] = firstEl;
-            }
-            if (secondEl[0] == '0')
-            {
-                secondEl = secondEl.Substring(1);
-                dateRequestSQL[1] = secondEl;
-            }
-            
-            var optionsBuilder = new DbContextOptionsBuilder<DemoHospitalContext>();
-            string connectionString = App.Configuration.GetConnectionString("DemoHospitalDb");
-            optionsBuilder.UseSqlServer(connectionString);
+            _context = App.CreateDbContext();
 
-            _context = new DemoHospitalContext(optionsBuilder.Options);
-
-            AddElementUi();
+            CreateElementUi();
         }
-
-        private void SelectedDayEdit_KeyDown(object sender, KeyEventArgs e)
-        {
-            switch (e.Key)
+        private async Task CreateElementUi()
+        {          
+            List<string> doctors = new List<string>();                
+            for (int i = 0; i < _idAndNameDoctor.Count; i++)
             {
-                case System.Windows.Input.Key.Q:
-                    string a = "";
-                    for(int i = 0; i < _listDoctors.Length; i++)
-                    {
-                        a += $"{i} {_listDoctors[i]} \n";
-                    } 
-                    MessageBox.Show(a);
-                    break;       
-            }
-        }
-
-        private async Task AddElementUi()
-        {
-            var doctorsDb = await _context.Doctors.Select(x => new
-            {
-                Name = x.Name
-            }).ToListAsync();
-
-            List<string> doctors = new List<string>();
-            for (int i = 0; i < doctorsDb.Count; i++)
-            {
-                doctors.Add(doctorsDb[i].Name);
+                doctors.Add(_idAndNameDoctor[i].name);
             }
             DoctorsComboBox.ItemsSource = doctors;
-            
 
-            
             for (int i = 0; i < 10; i++)
             {
                 MainPole.RowDefinitions.Add(new RowDefinition());
             }
+
             for (int i = 0; i < 13; i++)
             {
                 if (i == 0)
@@ -155,9 +113,9 @@ namespace HospitalMenedgment
                     button.Background = Brushes.White;
                     button.Click += Button_Click;
                     button.MouseRightButtonUp += Button_MouseRightButtonUp;
-                   
+
                     MainPole.Children.Add(button);
-                   _button[i - 1, j - 1] = button;
+                    _button[i - 1, j - 1] = button;
                 }
             }
 
@@ -168,127 +126,72 @@ namespace HospitalMenedgment
             gridSplitter.Background = Brushes.Red;
             MainPole.Children.Add(gridSplitter);
 
-            var allDoctorIdName = await _context.Doctors.Select(x => new allDoctorIdName
+            await RequestDoctorSchedule();
+            bool hasSkipped = true;
+            for (int i = 0, offset = 0; i < _doctorsWork.Count; i++)
             {
-                id = x.Id,
-                name = x.Name
-            }).ToListAsync();
-
-            _idAndNameDoctor = allDoctorIdName.ToList();
-
-            var resultDoctorAndTimeWorck = await (from a in _context.DoctorSchedules
-                           join b in _context.Doctors on a.DoctorId equals b.Id
-                           where a.WorkDate.Year == int.Parse(dateRequestSQL[2]) && a.WorkDate.Month == int.Parse(dateRequestSQL[1]) && a.WorkDate.Day == int.Parse(dateRequestSQL[0])
-                           select new DoctorWorkHoursDto
-                           {
-                               DoctorId = b.Id,
-                               DoctorName = b.Name,
-                               Specialization = b.Specialization,
-                               WorkDate = a.WorkDate,
-                               StartTime = a.StartTime,
-                               EndTime = a.EndTime,
-                           }).ToListAsync();
-            var resultDATW = resultDoctorAndTimeWorck;
-
-            var resultDoctorHoursWeek = await _context.DoctorSchedules
-                .Where(x => x.WorkDate.Year == int.Parse(dateRequestSQL[2]) && x.WorkDate.Month == int.Parse(dateRequestSQL[1]))
-                .Select(x => new
+                if (_doctorsWork[i].StartTime == 0 && _doctorsWork[i].EndTime == 0)
                 {
-                    x.DoctorId,
-                    x.StartTime,
-                    x.EndTime
-                })
-                .ToListAsync();
+                    offset--;
+                    hasSkipped = false;   //<-если в бд человек хранится как 0 0 не (обязатель так как при выходе удаляются все кто был с 0 0)
+                    continue;
+                }
 
-            var resultDHW = resultDoctorHoursWeek
-                .GroupBy(x => x.DoctorId)
-                .Select(g => new
+                if (hasSkipped)
                 {
-                    DoctorId = g.Key,
-                    Totalhours = g.Sum(x => x.EndTime - x.StartTime)
-                }).ToList();
+                    TextBlock textBlock = new TextBlock();
+                    textBlock.Text = _doctorsWork[i].DoctorName;
+                    Grid.SetRow(textBlock, i + 1);
+                    Grid.SetColumn(textBlock, 0);                                           
+                    _listDoctors[i + 1] = _doctorsWork[i].DoctorName;
+                    MainPole.Children.Add(textBlock);
+                }
+                else                                                                              //<-Создание имени(Левая колонка) если в бд есть данные
+                {
+                    TextBlock textBlock = new TextBlock();
+                    textBlock.Text = _doctorsWork[i].DoctorName;
+                    Grid.SetRow(textBlock, i + 1 + offset);
+                    Grid.SetColumn(textBlock, 0);                                          
+                    _listDoctors[i + 1 + offset] = _doctorsWork[i].DoctorName;
+                    MainPole.Children.Add(textBlock);
+                }
 
-            for (int i = 0; i < resultDATW.Count; i++)
-            {
-                ResultDATW doctorSchedule = new ResultDATW()
+                for (int j = _doctorsWork[i].StartTime; j <= _doctorsWork[i].EndTime; j++)
                 {
-                    DoctorId = resultDATW[i].DoctorId,
-                    DoctorName = resultDATW[i].DoctorName,
-                    WorkDate = resultDATW[i].WorkDate,
-                    StartTime = (byte)resultDATW[i].StartTime,
-                    EndTime = (byte)resultDATW[i].EndTime,
-                    Totalhours = resultDHW[i].Totalhours 
-                };
-                _doctorsWorck.Add(doctorSchedule);
-            }
-
-            for (int i = 0; i < resultDATW.Count; i++)
-            {
-                ResultDATW doctorSchedule = new ResultDATW()
-                {
-                    DoctorId = resultDATW[i].DoctorId,
-                    DoctorName = resultDATW[i].DoctorName,
-                    WorkDate = resultDATW[i].WorkDate,
-                    StartTime = (byte)resultDATW[i].StartTime,
-                    EndTime = (byte)resultDATW[i].EndTime,
-                    Totalhours = resultDHW[i].Totalhours
-                };
-                _doctorsWorckBufer.Add(doctorSchedule);
-            }
-
-            for (int i = 0; i < resultDATW.Count; i++)
-            {
-                TextBlock textBlock = new TextBlock();
-                textBlock.Text = resultDATW[i].DoctorName;
-                Grid.SetRow(textBlock, i + 1);
-                Grid.SetColumn(textBlock, 0);
-                _listDoctors[i + 1] = resultDATW[i].DoctorName;
-                MainPole.Children.Add(textBlock);
-                for (int j = resultDATW[i].StartTime; j <= resultDATW[i].EndTime; j++)
-                {
-                    _button[i, j - 8].Background = Brushes.Green;
+                    if(hasSkipped)
+                    { 
+                         _button[i, j - 8].Background = Brushes.Green;
+                    }                                                                          //<-Заполнение часов работы 
+                    else
+                    {
+                        _button[i + offset, j - 8].Background = Brushes.Green;
+                    }
                 }
             }
-            _listDoctorsBufer = _listDoctors.ToArray();
-            
-        
-            string bb = "";
-            foreach (var doctor in resultDHW)
-            {
-                bb += $" {doctor.DoctorId} {doctor.Totalhours} \n";
-            }
-
-           // MessageBox.Show(bb);
-
-            string aa = "";
-            foreach (var doctor in resultDATW)
-            {
-                aa += $" {doctor.DoctorId} {doctor.DoctorName} {doctor.Specialization} {doctor.WorkDate} {doctor.StartTime} {doctor.EndTime} \n";
-            }
-
-             //MessageBox.Show(aa);
+            _listDoctorsBufer = _listDoctors.ToArray();           
         }
-
         private void BackImage_Click(object sender, MouseButtonEventArgs e)
         {
+            var deleteData = _context.DoctorSchedules
+           .Where(x => x.WorkDate == DateOnly.Parse(date) && (x.StartTime == 0 || x.EndTime == 0)).ToList(); //Удаление докторов с 0 0
+            _context.DoctorSchedules.RemoveRange(deleteData);
+            _context.SaveChanges();
             MainPole.Children.Clear();
             App.mainFrame.GoBack();
         }
-
         private void Button_Click(object sender, RoutedEventArgs e)
         {
             Button button = (Button)sender;
             int row = Grid.GetRow(button);
             int column = 0;
 
+            if (_listDoctors[row] == "")
+            {
 
-            if (_listDoctors[row ] == "")               
-            {
-                
             }
-            else if (_listDoctors[row ] != _selectedDoctor)
+            else if (_listDoctors[row] != _selectedDoctor)
             {
-                MessageBox.Show($"Выберите {_listDoctors[row ]}");
+                MessageBox.Show($"Выберите {_listDoctors[row]}");
                 return;
             }
 
@@ -297,12 +200,12 @@ namespace HospitalMenedgment
 
             if (_listDoctors.Contains(_selectedDoctor))
             {
-                if (_selectedDoctor.IsNullOrEmpty())
+                if (string.IsNullOrEmpty(_selectedDoctor))
                 {
                     MessageBox.Show("Выберите доктора");
                     return;
                 }
-                else if (_listDoctors[row ] == _selectedDoctor)
+                else if (_listDoctors[row] == _selectedDoctor)
                 {
 
                 }
@@ -314,21 +217,21 @@ namespace HospitalMenedgment
             }
             else
             {
-                _listDoctors[row ] = _selectedDoctor;
+                _listDoctors[row] = _selectedDoctor;
 
                 var missingInDoctorsWorck = _listDoctors
                  .Where(doctor => !string.IsNullOrEmpty(doctor))
-                 .Where(doctor => !_doctorsWorck.Any(x => doctor == x.DoctorName))
+                 .Where(doctor => !_doctorsWork.Any(x => doctor == x.DoctorName))
                  .ToList();
                 if (missingInDoctorsWorck.Any())
                 {
-                    foreach (var doctorName in missingInDoctorsWorck)
+                    foreach (var doctorName in missingInDoctorsWorck) //Если доктор новый и до этого здесь его не было
                     {
                         var doctor = _idAndNameDoctor.FirstOrDefault(x => x.name == doctorName);
 
                         if (doctor != null)
                         {
-                            DoctorSchedule doctorSchedule = new DoctorSchedule()
+                            DoctorSchedule doctorSchedule = new DoctorSchedule()       
                             {
                                 DoctorId = doctor.id,
                                 WorkDate = DateOnly.Parse(date),
@@ -356,18 +259,18 @@ namespace HospitalMenedgment
 
         private void Button_MouseRightButtonUp(object sender, MouseButtonEventArgs e)
         {
-           Button button = (Button)sender;
-           int row = Grid.GetRow(button);
-           bool grenButton = true;
-           
-            
-           button.Background = Brushes.White;
+            Button button = (Button)sender;
+            int row = Grid.GetRow(button);
+            bool grenButton = true;
 
-           for (int i = 0; i < _button.GetLength(1); i++)
-           {
+
+            button.Background = Brushes.White;
+
+            for (int i = 0; i < _button.GetLength(1); i++)
+            {
                 if ((_button[row - 1, i].Background as SolidColorBrush)?.Color == Colors.Green)
                 {
-                    grenButton = false;                 
+                    grenButton = false;
                 }
             }
 
@@ -393,7 +296,7 @@ namespace HospitalMenedgment
         private void ClearCell(int row, int column)
         {
             var element = MainPole.Children.Cast<UIElement>().Where(x => Grid.GetRow(x) == row && Grid.GetColumn(x) == column).ToList();
-            
+
             foreach (var cell in element)
             {
                 MainPole.Children.Remove(cell);
@@ -410,25 +313,145 @@ namespace HospitalMenedgment
         {
             Button button = (Button)sender;
 
-            _doctorsWorck.Clear();
-            _doctorsWorckBufer.Clear();
+            _doctorsWork.Clear();
+            _doctorsWorkBufer.Clear();
 
-            var resultDoctorAndTimeWorck = await(from a in _context.DoctorSchedules
-                                                 join b in _context.Doctors on a.DoctorId equals b.Id
-                                                 where a.WorkDate.Year == int.Parse(dateRequestSQL[2]) && a.WorkDate.Month == int.Parse(dateRequestSQL[1]) && a.WorkDate.Day == int.Parse(dateRequestSQL[0])
-                                                 select new DoctorWorkHoursDto
-                                                 {
-                                                     DoctorId = b.Id,
-                                                     DoctorName = b.Name,
-                                                     Specialization = b.Specialization,
-                                                     WorkDate = a.WorkDate,
-                                                     StartTime = a.StartTime,
-                                                     EndTime = a.EndTime,
-                                                 }).ToListAsync();
+            await RequestDoctorSchedule();
+
+            string[] asd = _listDoctorsBufer.Except(_listDoctors).ToArray();
+            foreach (var doctor in _doctorsWork)
+            {
+                if (asd.Contains(doctor.DoctorName))
+                {
+                    doctor.StartTime = 0;
+                    doctor.EndTime = 0;
+                }
+            }
+
+            for (int i = 1; i < _listDoctors.Length; i++)
+            {
+                if (string.IsNullOrEmpty(_listDoctors[i]))
+                {
+                    continue;
+                }
+                foreach (var el in _doctorsWork)
+                {
+                    var doctorToUpdate = _doctorsWork.FirstOrDefault(el =>
+                    el.DoctorName == _listDoctors[i] &&
+                     !asd.Contains(el.DoctorName));
+
+                    if (_listDoctors[i] == el.DoctorName && doctorToUpdate != null)
+                    {
+                        for (int j = 0; j <= _button.GetLength(1); j++)
+                        {
+                            if ((_button[i - 1, j].Background as SolidColorBrush)?.Color == Colors.Green) //<- находит первый зеленый и возращает индекс с начало
+                            {
+                                el.StartTime = (byte)(j + 8);
+                                for (int k = _button.GetLength(1) - 1; k >= 0; k--)
+                                {
+                                    if ((_button[i - 1, k].Background as SolidColorBrush)?.Color == Colors.Green)//<- c конца
+                                    {
+                                        el.EndTime = (byte)(k + 8);
+                                        break;
+                                    }
+                                }
+                                break;
+                            }
+                        }
+                    }
+                }
+            }
+
+            int[] esAfter = new int[_doctorsWork.Count];
+            int[] esBefore = new int[_doctorsWorkBufer.Count];
+            int[] answers = new int[_doctorsWork.Count];
+
+            for (int i = 0; i < _doctorsWork.Count; i++)
+            {
+                if (_doctorsWork[i].EndTime == _doctorsWork[i].StartTime && _doctorsWork[i].StartTime != _doctorsWorkBufer[i].StartTime && _doctorsWork[i].EndTime != _doctorsWorkBufer[i].EndTime) //<-Проверяет если небыло до этого одного зленого квадрата
+                {
+                    esAfter[i] = 1;
+                }
+                else
+                {
+                    esAfter[i] = _doctorsWork[i].EndTime - _doctorsWork[i].StartTime;
+                }
+            }
+
+            for (int i = 0; i < _doctorsWorkBufer.Count; i++)
+            {
+                esBefore[i] = _doctorsWorkBufer[i].EndTime - _doctorsWorkBufer[i].StartTime;
+            }
+
+            for (int i = 0; i < Math.Max(esAfter.Length, esBefore.Length); i++)
+            {
+                answers[i] = esAfter[i] - esBefore[i];
+                if (asd.Any(x => x == _doctorsWork[i].DoctorName))
+                {
+                    answers[i] = ((_doctorsWorkBufer[i].EndTime - _doctorsWorkBufer[i].StartTime) + 1) * -1;
+                }
+            }
+
+            for (int i = 0; i < _doctorsWork.Count; i++)
+            {
+                _doctorsWork[i].Totalhours = _doctorsWork[i].Totalhours + answers[i];
+            }
+
+            foreach (var el in _doctorsWork)
+            {
+                if (el.Totalhours >= 40)
+                {
+                    MessageBox.Show($"Много часов у {el.DoctorName}: {el.Totalhours} часа");
+                    for (int i = 0; i < _doctorsWork.Count; i++)
+                    {
+                        _doctorsWork[i].Totalhours = _doctorsWorkBufer[i].Totalhours;
+                    }
+                    return;
+                }
+            }
+
+            var deleteData = _context.DoctorSchedules
+           .Where(x => x.WorkDate == DateOnly.Parse(date)).ToList();
+
+            _context.RemoveRange(deleteData);
+
+            _context.SaveChanges();
+
+            foreach (var el in _doctorsWork)
+            {
+                DoctorSchedule doctorSchedule1 = new DoctorSchedule()
+                {
+                    DoctorId = el.DoctorId,
+                    WorkDate = DateOnly.Parse(date),
+                    StartTime = el.StartTime,
+                    EndTime = el.EndTime
+                };
+                _context.DoctorSchedules.Add(doctorSchedule1);
+
+            }
+            _context.SaveChanges();
+
+            _listDoctorsBufer = _listDoctors.ToArray();
+        }
+
+        private async Task RequestDoctorSchedule()
+        {
+            var resultDoctorAndTimeWorck = await (from a in _context.DoctorSchedules
+                                                  join b in _context.Doctors on a.DoctorId equals b.Id
+                                                  where a.WorkDate == DateOnly.Parse(date)
+                                                  select new DoctorWorkHoursDto
+                                                  {
+                                                      DoctorId = b.Id,
+                                                      DoctorName = b.Name,
+                                                      Specialization = b.Specialization,
+                                                      WorkDate = a.WorkDate,
+                                                      StartTime = a.StartTime,
+                                                      EndTime = a.EndTime,
+                                                  }).ToListAsync();
             var resultDATW = resultDoctorAndTimeWorck;
 
             var resultDoctorHoursWeek = await _context.DoctorSchedules
-                .Where(x => x.WorkDate.Year == int.Parse(dateRequestSQL[2]) && x.WorkDate.Month == int.Parse(dateRequestSQL[1]))
+                .Where(x => x.WorkDate.Year == DateOnly.Parse(date).Year && x.WorkDate.Month == DateOnly.Parse(date).Month)
                 .Select(x => new
                 {
                     x.DoctorId,
@@ -436,7 +459,7 @@ namespace HospitalMenedgment
                     x.EndTime
                 })
                 .ToListAsync();
-
+           
             var resultDHW = resultDoctorHoursWeek
                 .GroupBy(x => x.DoctorId)
                 .Select(g => new
@@ -454,9 +477,9 @@ namespace HospitalMenedgment
                     WorkDate = resultDATW[i].WorkDate,
                     StartTime = (byte)resultDATW[i].StartTime,
                     EndTime = (byte)resultDATW[i].EndTime,
-                    Totalhours = resultDHW[i].Totalhours
+                    Totalhours = resultDHW.Where(x => x.DoctorId == resultDATW[i].DoctorId).Select(x => x.Totalhours).FirstOrDefault()
                 };
-                _doctorsWorck.Add(doctorSchedule);
+                _doctorsWork.Add(doctorSchedule);
             }
 
             for (int i = 0; i < resultDATW.Count; i++)
@@ -468,168 +491,12 @@ namespace HospitalMenedgment
                     WorkDate = resultDATW[i].WorkDate,
                     StartTime = (byte)resultDATW[i].StartTime,
                     EndTime = (byte)resultDATW[i].EndTime,
-                    Totalhours = resultDHW[i].Totalhours
+                    Totalhours = resultDHW.Where(x => x.DoctorId == resultDATW[i].DoctorId).Select(x => x.Totalhours).FirstOrDefault()
                 };
-                _doctorsWorckBufer.Add(doctorSchedule);
+                _doctorsWorkBufer.Add(doctorSchedule);
             }
-
-            string[] asd = _listDoctorsBufer.Except(_listDoctors).ToArray();
-            foreach (var doctor in _doctorsWorck)
-            {
-                if (asd.Contains(doctor.DoctorName))
-                {
-                    doctor.StartTime = 0;
-                    doctor.EndTime = 0;
-                }
-            }
-
-            foreach (string asd2 in asd)
-            {
-               // MessageBox.Show(asd2);
-            }
-           // MessageBox.Show("Dsadasd");
-
-
-            for (int i = 1; i < _listDoctors.Length; i++)
-            {
-                if (_listDoctors[i].IsNullOrEmpty())
-                {                   
-                    continue;
-                }
-                foreach (var el in _doctorsWorck)
-                {
-                    var doctorToUpdate = _doctorsWorck.FirstOrDefault(el =>
-                    el.DoctorName == _listDoctors[i] &&
-                     !asd.Contains(el.DoctorName));
-
-                    if (_listDoctors[i] == el.DoctorName && doctorToUpdate != null)
-                    {
-                        for(int j = 0; j <= _button.GetLength(1); j++)
-                        {                          
-                           if((_button[i - 1, j].Background as SolidColorBrush)?.Color == Colors.Green) //<- находит первый зеленый и возращает индекс с начало
-                           {
-                                el.StartTime = (byte)(j + 8);
-                                for (int k = _button.GetLength(1) - 1; k >= 0; k--)                                          
-                                {
-                                    if ((_button[i - 1, k].Background as SolidColorBrush)?.Color == Colors.Green)//<- c конца
-                                    {
-                                        el.EndTime = (byte)(k + 8);
-                                        break;
-                                    }
-                                }
-                                break;
-                           }                          
-                        }
-                    }
-                }
-            }
-
-            
-
-            int[] esAfter = new int[_doctorsWorck.Count];
-            int[] esBefore = new int[_doctorsWorckBufer.Count];
-            int[] answers = new int[_doctorsWorck.Count];
-
-            for (int i = 0; i < _doctorsWorck.Count; i++)
-            {
-                if(_doctorsWorck[i].EndTime == _doctorsWorck[i].StartTime && _doctorsWorck[i].StartTime != _doctorsWorckBufer[i].StartTime && _doctorsWorck[i].EndTime != _doctorsWorckBufer[i].EndTime) //<-Проверяет если небыло до этого одного зленого квадрата
-                {
-                    esAfter[i] = 1;
-                }
-                else
-                {     
-                    esAfter[i] = _doctorsWorck[i].EndTime - _doctorsWorck[i].StartTime;
-                }
-            }
-
-            for (int i = 0; i < _doctorsWorckBufer.Count; i++)
-            {
-                esBefore[i] = _doctorsWorckBufer[i].EndTime - _doctorsWorckBufer[i].StartTime;
-            }
-           
-            for (int i = 0; i < Math.Max(esAfter.Length, esBefore.Length); i++)
-            {
-                answers[i] = esAfter[i] - esBefore[i];
-                if (asd.Any(x => x == _doctorsWorck[i].DoctorName))
-                {
-                    answers[i] = ((_doctorsWorckBufer[i].EndTime - _doctorsWorckBufer[i].StartTime) + 1) * -1;
-                }
-            }
-
-            for (int i = 0; i < _doctorsWorck.Count; i++)
-            {
-                _doctorsWorck[i].Totalhours = _doctorsWorck[i].Totalhours + answers[i];
-            }
-
-            foreach (var el in _doctorsWorck)
-            {
-                if(el.Totalhours > 40)
-                {
-                    MessageBox.Show($"Много часов у {el.DoctorName}: {el.Totalhours} часа");
-                    for (int i = 0; i < _doctorsWorck.Count; i++)
-                    {
-                        _doctorsWorck[i].Totalhours = _doctorsWorckBufer[i].Totalhours;
-                    }
-                    return;
-                }
-            }
-
-            string ccc = "";
-            foreach (var doctor in answers)
-            {
-                ccc += $" {doctor} \n";
-            }
-
-            //MessageBox.Show(ccc);
-
-            string cc = "";
-            foreach (var doctor in _doctorsWorck)
-            {
-                cc += $" {doctor.DoctorId} {doctor.WorkDate} {doctor.StartTime} {doctor.EndTime} Общие {doctor.Totalhours} \n";
-            }
-
-            //MessageBox.Show(cc);
-
-            string aa = "";
-            foreach (var doctor in _doctorsWorckBufer)
-            {
-                aa += $" {doctor.DoctorId} {doctor.WorkDate} {doctor.StartTime} {doctor.EndTime} Общие {doctor.Totalhours} \n";
-            }
-
-           // MessageBox.Show(aa);
-
-            var deleteData = _context.DoctorSchedules
-           .Where(x => x.WorkDate == DateOnly.Parse(date)).ToList();
-
-            _context.RemoveRange(deleteData);
-
-            _context.SaveChanges();
-           
-            foreach(var el in _doctorsWorck)
-            {
-                DoctorSchedule doctorSchedule1 = new DoctorSchedule()
-                {
-                    DoctorId = el.DoctorId,
-                    WorkDate = DateOnly.Parse(date),
-                    StartTime = el.StartTime,
-                    EndTime = el.EndTime
-                };
-                _context.DoctorSchedules.Add(doctorSchedule1);
-                
-            }
-            _context.SaveChanges();
-
-            _doctorsWorckBufer = _doctorsWorck.Select(d => new ResultDATW
-            {
-                DoctorId = d.DoctorId,
-                DoctorName = d.DoctorName,
-                WorkDate = d.WorkDate,
-                StartTime = d.StartTime,
-                EndTime = d.EndTime,
-                Totalhours = d.Totalhours
-            }).ToList();
-
-            _listDoctorsBufer = _listDoctors.ToArray();
-        }
-    }
+            _doctorsWork = _doctorsWork.DistinctBy(x => x.DoctorId).ToList();
+            _doctorsWorkBufer = _doctorsWorkBufer.DistinctBy(x => x.DoctorId).ToList();
+        }      
+    }  
 }

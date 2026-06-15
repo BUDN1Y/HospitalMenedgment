@@ -1,4 +1,6 @@
-﻿using Microsoft.Extensions.Configuration;
+﻿using HospitalMenedgment.Models;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Configuration;
 using System.Configuration;
 using System.Data;
 using System.IO;
@@ -25,6 +27,15 @@ namespace HospitalMenedgment
                 .AddJsonFile("appsettings.json", optional: false, reloadOnChange: true);
 
             Configuration = builder.Build();
+        }
+
+        public static DemoHospitalContext CreateDbContext()
+        {
+            var optionsBuilder = new DbContextOptionsBuilder<DemoHospitalContext>();
+            string connectionString = Configuration.GetConnectionString("DemoHospitalDb");
+            optionsBuilder.UseSqlServer(connectionString);
+
+            return new DemoHospitalContext(optionsBuilder.Options);
         }
     }
 

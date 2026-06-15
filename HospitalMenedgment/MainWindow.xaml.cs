@@ -26,13 +26,7 @@ namespace HospitalMenedgment
             InitializeComponent();
             App.mainFrame = MainFrame;
             //App.mainFrame.Navigate(new MainPage());
-
-            var optionsBuilder = new DbContextOptionsBuilder<DemoHospitalContext>();
-            string connectionString = App.Configuration.GetConnectionString("DemoHospitalDb");
-            optionsBuilder.UseSqlServer(connectionString);
-
-            _context = new DemoHospitalContext(optionsBuilder.Options);
-           
+            _context = App.CreateDbContext();    
         }
     
         private async Task CheckPassLog()
@@ -43,6 +37,10 @@ namespace HospitalMenedgment
             if(isDoctorAcc)
             {
                 App.mainFrame.Navigate(new MainPage());
+            }
+            else
+            {
+                MessageBox.Show($"Неправильный пароль или логин");
             }
         }
         private async void Button_Click(object sender, RoutedEventArgs e)

@@ -11,5 +11,5 @@ public partial class DoctorsAccount
 
     public string Login { get; set; } = null!;
 
-    public virtual Doctor? Doctor { get; set; }
+    public virtual ICollection<Doctor> Doctors { get; set; } = new List<Doctor>();
 }
